@@ -1,0 +1,6 @@
+{
+  "name": "پیامک‌یار — ارسال پیامک گروهی",
+  "description": "برنامه ارسال پیامک گروهی با دسترسی به لیست مخاطبین، دریافت نام گیرندگان و متن پیام، و ذخیره انواع لیست‌های مخاطبین",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
