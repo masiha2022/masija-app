@@ -316,11 +316,15 @@ export async function pickContactsFromDevice(): Promise<Contact[]> {
       }
       return parsed;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
+      const msg = err instanceof Error ? err.message : String(err || '');
       if (msg.includes('داده نشد') || msg.toLowerCase().includes('permission')) {
         throw new Error('مجوز دسترسی به مخاطبین گوشی داده نشد.');
       }
-      throw new Error('خطا در خواندن مخاطبین گوشی.');
+      throw new Error(
+        msg
+          ? `خطا در خواندن مخاطبین گوشی: ${msg}`
+          : 'خطا در خواندن مخاطبین گوشی.'
+      );
     }
   }
 
