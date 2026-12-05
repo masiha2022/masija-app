@@ -1,6 +1,3 @@
-این فایل کامل `.github/workflows/build-android.yml` است که شامل ساخت پلاگین بومی `DeviceContactsPlugin.java`، ثبت آن در `MainActivity.java`، تنظیم `minSdkVersion = 26` (اندروید ۸ به بالا) و `compileSdkVersion/targetSdkVersion = 36`، افزودن مجوزهای لازم، امضای دیجیتال APK و آپلود خروجی در Artifacts است:
-
-```yaml
 name: Build Android APK (Android 8.0+ / API 26)
 
 on:
