@@ -19,8 +19,8 @@ import {
   isAndroid8OrOlder,
   isAndroidDevice,
   isLikelyOemSemicolonSms,
-  launchSmsUri,
   renderPersonalizedMessage,
+  sendSmsDirectOrFallback,
 } from '../utils/smsUtils';
 
 interface DispatchModalProps {
@@ -96,7 +96,7 @@ export function DispatchModal({
       status: 'pending',
     }));
 
-  const handleConfirmStart = () => {
+  const handleConfirmStart = async () => {
     const items = buildInitialItems();
 
     if (effectiveMode === 'group') {
@@ -107,7 +107,7 @@ export function DispatchModal({
         return;
       }
 
-      launchSmsUri(
+      const mode = await sendSmsDirectOrFallback(
         recipients.map((r) => r.phone),
         messageTemplate,
         smsSeparator
@@ -116,7 +116,7 @@ export function DispatchModal({
       setQueueItems(
         items.map((item) => ({
           ...item,
-          status: 'opened',
+          status: mode === 'direct' ? 'sent' : 'opened',
           dispatchedAt: Date.now(),
         }))
       );
@@ -128,10 +128,10 @@ export function DispatchModal({
     setPhase('queue');
   };
 
-  const handleLaunchBatch = (batchIndex: number) => {
+  const handleLaunchBatch = async (batchIndex: number) => {
     const group = batches[batchIndex];
     if (!group) return;
-    launchSmsUri(
+    const mode = await sendSmsDirectOrFallback(
       group.map((r) => r.phone),
       messageTemplate,
       smsSeparator
@@ -142,7 +142,11 @@ export function DispatchModal({
     setQueueItems((prev) =>
       prev.map((item) =>
         batchPhones.has(item.recipient.phone)
-          ? { ...item, status: 'opened', dispatchedAt: Date.now() }
+          ? {
+              ...item,
+              status: mode === 'direct' ? 'sent' : 'opened',
+              dispatchedAt: Date.now(),
+            }
           : item
       )
     );
@@ -162,15 +166,23 @@ export function DispatchModal({
     resetAndClose();
   };
 
-  const handleLaunchItem = (idx: number, advance: boolean) => {
+  const handleLaunchItem = async (idx: number, advance: boolean) => {
     const target = queueItems[idx];
     if (!target) return;
 
-    launchSmsUri([target.recipient.phone], target.renderedMessage, ',');
+    const mode = await sendSmsDirectOrFallback(
+      [target.recipient.phone],
+      target.renderedMessage,
+      ','
+    );
 
     const updated = queueItems.map((item, i) =>
       i === idx
-        ? { ...item, status: 'sent' as const, dispatchedAt: Date.now() }
+        ? {
+            ...item,
+            status: mode === 'direct' ? ('sent' as const) : ('opened' as const),
+            dispatchedAt: Date.now(),
+          }
         : item
     );
     setQueueItems(updated);
@@ -489,7 +501,7 @@ export function DispatchModal({
                         ) : (
                           <ExternalLink className="w-3.5 h-3.5" />
                         )}
-                        <span>{isDone ? 'ارسال مجدد' : 'باز کردن پیامک'}</span>
+                        <span>{isDone ? 'ارسال مجدد' : 'ارسال دسته'}</span>
                       </button>
                     </div>
                   </div>
@@ -501,7 +513,7 @@ export function DispatchModal({
           {phase === 'confirm' && groupLaunched && (
             <div className="space-y-4">
               <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-sm text-emerald-900 dark:text-emerald-200 tabular-nums">
-                برنامه پیامک برای {recipients.length} گیرنده باز شد.
+                عملیات ارسال برای {recipients.length} گیرنده انجام شد.
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -700,7 +712,7 @@ export function DispatchModal({
                   {effectiveMode === 'group'
                     ? batches.length > 1
                       ? `ارسال (${batches.length} دسته)`
-                      : 'باز کردن در پیامک'
+                      : 'ارسال پیامک'
                     : 'شروع صف'}
                 </span>
               </button>
