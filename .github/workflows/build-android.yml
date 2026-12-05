@@ -1,9 +1,3 @@
-در ادامه، متن کامل و نهایی **`.github/workflows/build-android.yml`** قرار داده شده است که شامل:
-
-1. پلاگین‌های بومی **`DeviceContactsPlugin.java`** و **`DeviceSmsPlugin.java`** (با پشتیبانی از `SmsManager` برای ارسال مستقیم پیامک بدون باز شدن اپ پیامک گوشی و بازگشت خودکار در صورت نیاز).
-2. تولید خودکار آیکون‌های وب/PWA و اندروید از روی **`public/app-icon.png`** پیش از `npm run build` و پس از `npx cap sync android` (با نصب خودکار `Pillow` در صورت نیاز).
-
-```yaml
 name: Build Android APK (Android 8.0+ / API 26)
 
 on:
@@ -380,5 +374,3 @@ jobs:
           name: masija-android8-apk
           path: android/app/build/outputs/apk/release/masija-android8-release.apk
           retention-days: 30
-
-```
