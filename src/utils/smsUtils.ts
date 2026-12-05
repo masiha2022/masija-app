@@ -248,9 +248,29 @@ export function launchSmsUri(
   }
 }
 
+interface CapacitorBridge {
+  isNativePlatform?: () => boolean;
+  Plugins?: {
+    DeviceContacts?: {
+      getContacts: () => Promise<{
+        contacts?: Array<{ name?: string; phone?: string }>;
+      }>;
+    };
+  };
+}
+
+function getCapacitorBridge(): CapacitorBridge | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { Capacitor?: CapacitorBridge }).Capacitor;
+}
+
 export function supportsNativeContactPicker(): boolean {
   if (typeof navigator === 'undefined' || typeof window === 'undefined') {
     return false;
+  }
+  const cap = getCapacitorBridge();
+  if (cap?.isNativePlatform?.() && cap.Plugins?.DeviceContacts) {
+    return true;
   }
   const hasApi = 'contacts' in navigator && 'ContactsManager' in window;
   if (!hasApi) return false;
@@ -273,6 +293,37 @@ interface NavigatorWithContacts extends Navigator {
 }
 
 export async function pickContactsFromDevice(): Promise<Contact[]> {
+  const cap = getCapacitorBridge();
+  if (cap?.isNativePlatform?.() && cap.Plugins?.DeviceContacts) {
+    try {
+      const res = await cap.Plugins.DeviceContacts.getContacts();
+      const parsed: Contact[] = [];
+      const seen = new Set<string>();
+
+      for (const row of res.contacts ?? []) {
+        const phone = formatStandardPhone(row.phone ?? '');
+        const key = phoneComparisonKey(phone);
+        if (!phone || !key || seen.has(key)) continue;
+        seen.add(key);
+        const name = (row.name ?? '').trim();
+        parsed.push({
+          id: `device_${phone}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: name || phone,
+          phone,
+          source: 'device',
+          createdAt: Date.now(),
+        });
+      }
+      return parsed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('داده نشد') || msg.toLowerCase().includes('permission')) {
+        throw new Error('مجوز دسترسی به مخاطبین گوشی داده نشد.');
+      }
+      throw new Error('خطا در خواندن مخاطبین گوشی.');
+    }
+  }
+
   const nav = navigator as NavigatorWithContacts;
   if (!nav.contacts?.select) {
     throw new Error(
