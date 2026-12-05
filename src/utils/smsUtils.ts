@@ -256,12 +256,44 @@ interface CapacitorBridge {
         contacts?: Array<{ name?: string; phone?: string }>;
       }>;
     };
+    DeviceSms?: {
+      sendSms: (options: {
+        phones: string[];
+        message: string;
+      }) => Promise<{ sentCount?: number }>;
+    };
   };
 }
 
 function getCapacitorBridge(): CapacitorBridge | undefined {
   if (typeof window === 'undefined') return undefined;
   return (window as unknown as { Capacitor?: CapacitorBridge }).Capacitor;
+}
+
+export async function sendSmsDirectOrFallback(
+  phones: string[],
+  body: string,
+  separator: ',' | ';' = ','
+): Promise<'direct' | 'app'> {
+  const cleanPhones = phones.map((p) => normalizePhone(p)).filter(Boolean);
+  if (cleanPhones.length === 0) return 'app';
+
+  const cap = getCapacitorBridge();
+  if (cap?.isNativePlatform?.() && cap.Plugins?.DeviceSms) {
+    try {
+      await cap.Plugins.DeviceSms.sendSms({
+        phones: cleanPhones,
+        message: body,
+      });
+      return 'direct';
+    } catch {
+      launchSmsUri(cleanPhones, body, separator);
+      return 'app';
+    }
+  }
+
+  launchSmsUri(cleanPhones, body, separator);
+  return 'app';
 }
 
 export function supportsNativeContactPicker(): boolean {
