@@ -231,5 +231,3 @@ jobs:
           name: masija-android8-apk
           path: android/app/build/outputs/apk/release/masija-android8-release.apk
           retention-days: 30
-
-```
