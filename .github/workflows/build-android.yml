@@ -92,7 +92,9 @@ jobs:
 
               @PermissionCallback
               private void contactsPermsCallback(PluginCall call) {
-                  if (getPermissionState("contacts") == PermissionState.GRANTED) {
+                  boolean granted = ContextCompat.checkSelfPermission(
+                          getContext(), Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+                  if (granted || getPermissionState("contacts") == PermissionState.GRANTED) {
                       readDeviceContacts(call);
                   } else {
                       call.reject("مجوز دسترسی به مخاطبین گوشی داده نشد.");
