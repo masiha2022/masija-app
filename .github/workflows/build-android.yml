@@ -45,12 +45,12 @@ jobs:
 
       - name: Configure Android 8.0 (API 26) and Permissions
         run: |
-          # 1. تنظیم حداقل نسخه اندروید به اندروید 8.0 (API 26) و هدف به API 34
+          # 1. حداقل نسخه اندروید 8.0 (API 26) و کامپایل/هدف روی API 36 برای سازگاری با کتابخانه‌های جدید
           VARIABLES_FILE="android/variables.gradle"
           if [ -f "$VARIABLES_FILE" ]; then
             sed -i 's/minSdkVersion = [0-9]*/minSdkVersion = 26/g' "$VARIABLES_FILE"
-            sed -i 's/targetSdkVersion = [0-9]*/targetSdkVersion = 34/g' "$VARIABLES_FILE"
-            sed -i 's/compileSdkVersion = [0-9]*/compileSdkVersion = 34/g' "$VARIABLES_FILE"
+            sed -i 's/targetSdkVersion = [0-9]*/targetSdkVersion = 36/g' "$VARIABLES_FILE"
+            sed -i 's/compileSdkVersion = [0-9]*/compileSdkVersion = 36/g' "$VARIABLES_FILE"
           fi
 
           # 2. تزریق تمام مجوزهای لازم برای ارسال پیامک، مخاطبین، اینترنت و یادآورها
@@ -94,7 +94,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew assembleRelease --stacktrace
 
       - name: Sign APK with apksigner
         run: |
