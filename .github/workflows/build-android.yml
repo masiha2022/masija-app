@@ -43,9 +43,124 @@ jobs:
           npx cap init "مسیجا" "ir.masija.app" --web-dir=dist
           npx cap add android
 
+      - name: Add Native DeviceContacts Plugin
+        run: |
+          JAVA_DIR="android/app/src/main/java/ir/masija/app"
+          mkdir -p "$JAVA_DIR"
+
+          cat << 'EOF' > "$JAVA_DIR/DeviceContactsPlugin.java"
+          package ir.masija.app;
+
+          import android.Manifest;
+          import android.content.ContentResolver;
+          import android.content.pm.PackageManager;
+          import android.database.Cursor;
+          import android.provider.ContactsContract;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.JSArray;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import com.getcapacitor.annotation.Permission;
+          import com.getcapacitor.annotation.PermissionCallback;
+          import java.util.HashSet;
+          import java.util.Set;
+
+          @CapacitorPlugin(
+              name = "DeviceContacts",
+              permissions = {
+                  @Permission(
+                      alias = "contacts",
+                      strings = { Manifest.permission.READ_CONTACTS }
+                  )
+              }
+          )
+          public class DeviceContactsPlugin extends Plugin {
+
+              @PluginMethod
+              public void getContacts(PluginCall call) {
+                  if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.READ_CONTACTS)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissionForAlias("contacts", call, "contactsPermsCallback");
+                      return;
+                  }
+                  readDeviceContacts(call);
+              }
+
+              @PermissionCallback
+              private void contactsPermsCallback(PluginCall call) {
+                  if (getPermissionState("contacts") == com.getcapacitor.PermissionState.GRANTED) {
+                      readDeviceContacts(call);
+                  } else {
+                      call.reject("مجوز دسترسی به مخاطبین گوشی داده نشد.");
+                  }
+              }
+
+              private void readDeviceContacts(PluginCall call) {
+                  JSArray result = new JSArray();
+                  Set<String> seenPhones = new HashSet<>();
+                  ContentResolver resolver = getContext().getContentResolver();
+
+                  String[] projection = {
+                      ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                      ContactsContract.CommonDataKinds.Phone.NUMBER
+                  };
+
+                  try (Cursor cursor = resolver.query(
+                          ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                          projection,
+                          null,
+                          null,
+                          ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+                  )) {
+                      if (cursor != null) {
+                          int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                          int phoneIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+
+                          while (cursor.moveToNext()) {
+                              String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
+                              String phone = phoneIdx >= 0 ? cursor.getString(phoneIdx) : "";
+                              if (phone == null || phone.trim().isEmpty()) continue;
+
+                              String cleanPhone = phone.trim();
+                              if (seenPhones.contains(cleanPhone)) continue;
+                              seenPhones.add(cleanPhone);
+
+                              JSObject item = new JSObject();
+                              item.put("name", (name != null && !name.trim().isEmpty()) ? name.trim() : cleanPhone);
+                              item.put("phone", cleanPhone);
+                              result.put(item);
+                          }
+                      }
+                      JSObject ret = new JSObject();
+                      ret.put("contacts", result);
+                      call.resolve(ret);
+                  } catch (Exception e) {
+                      call.reject("خطا در خواندن مخاطبین گوشی: " + e.getMessage(), e);
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > "$JAVA_DIR/MainActivity.java"
+          package ir.masija.app;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(DeviceContactsPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          EOF
+
       - name: Configure Android 8.0 (API 26) and Permissions
         run: |
-          # 1. حداقل نسخه اندروید 8.0 (API 26) و کامپایل/هدف روی API 36 برای سازگاری با کتابخانه‌های جدید
           VARIABLES_FILE="android/variables.gradle"
           if [ -f "$VARIABLES_FILE" ]; then
             sed -i 's/minSdkVersion = [0-9]*/minSdkVersion = 26/g' "$VARIABLES_FILE"
@@ -53,7 +168,6 @@ jobs:
             sed -i 's/compileSdkVersion = [0-9]*/compileSdkVersion = 36/g' "$VARIABLES_FILE"
           fi
 
-          # 2. تزریق تمام مجوزهای لازم برای ارسال پیامک، مخاطبین، اینترنت و یادآورها
           MANIFEST_FILE="android/app/src/main/AndroidManifest.xml"
           PERMISSIONS='
               <uses-permission android:name="android.permission.INTERNET" />
@@ -81,7 +195,6 @@ jobs:
               f.write(content)
           '
 
-          # 3. ایجاد فایل کلید امضای دیجیتال (Keystore) برای نصب بدون خطا روی اندروید
           keytool -genkey -v -keystore android/app/release-key.keystore \
             -alias masija -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass Masija@2026 -keypass Masija@2026 \
