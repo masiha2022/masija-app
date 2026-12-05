@@ -1,3 +1,9 @@
+در ادامه، متن کامل و نهایی **`.github/workflows/build-android.yml`** قرار داده شده است که شامل:
+
+1. پلاگین‌های بومی **`DeviceContactsPlugin.java`** و **`DeviceSmsPlugin.java`** (با پشتیبانی از `SmsManager` برای ارسال مستقیم پیامک بدون باز شدن اپ پیامک گوشی و بازگشت خودکار در صورت نیاز).
+2. تولید خودکار آیکون‌های وب/PWA و اندروید از روی **`public/app-icon.png`** پیش از `npm run build` و پس از `npx cap sync android` (با نصب خودکار `Pillow` در صورت نیاز).
+
+```yaml
 name: Build Android APK (Android 8.0+ / API 26)
 
 on:
@@ -32,6 +38,33 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Generate Web & PWA Icons from public/app-icon.png
+        run: |
+          if [ -f "public/app-icon.png" ]; then
+            python3 -c "import PIL" 2>/dev/null || pip install --quiet pillow
+            python3 -c '
+          from PIL import Image
+          import os
+
+          img = Image.open("public/app-icon.png").convert("RGBA")
+          os.makedirs("public", exist_ok=True)
+          img.resize((192, 192), Image.Resampling.LANCZOS).save("public/pwa-192x192.png")
+          img.resize((512, 512), Image.Resampling.LANCZOS).save("public/pwa-512x512.png")
+          img.resize((180, 180), Image.Resampling.LANCZOS).save("public/apple-touch-icon.png")
+
+          maskable_size = 512
+          inner_size = int(maskable_size * 0.8)
+          bg = Image.new("RGBA", (maskable_size, maskable_size), img.getpixel((0, 0)))
+          inner = img.resize((inner_size, inner_size), Image.Resampling.LANCZOS)
+          offset = (maskable_size - inner_size) // 2
+          bg.paste(inner, (offset, offset), inner)
+          bg.save("public/pwa-maskable-512x512.png")
+          print("Web/PWA icons generated from public/app-icon.png")
+          '
+          else
+            echo "public/app-icon.png not found; skipping web icon generation."
+          fi
+
       - name: Install dependencies and build web assets
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund --progress=false
@@ -43,7 +76,7 @@ jobs:
           npx cap init "مسیجا" "ir.masija.app" --web-dir=dist
           npx cap add android
 
-      - name: Add Native DeviceContacts Plugin
+      - name: Add Native DeviceContacts and DeviceSms Plugins
         run: |
           JAVA_DIR="android/app/src/main/java/ir/masija/app"
           mkdir -p "$JAVA_DIR"
@@ -147,6 +180,91 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > "$JAVA_DIR/DeviceSmsPlugin.java"
+          package ir.masija.app;
+
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.telephony.SmsManager;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.JSArray;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.PermissionState;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import com.getcapacitor.annotation.Permission;
+          import com.getcapacitor.annotation.PermissionCallback;
+          import java.util.ArrayList;
+
+          @CapacitorPlugin(
+              name = "DeviceSms",
+              permissions = {
+                  @Permission(
+                      alias = "sms",
+                      strings = { Manifest.permission.SEND_SMS }
+                  )
+              }
+          )
+          public class DeviceSmsPlugin extends Plugin {
+
+              @PluginMethod
+              public void sendSms(PluginCall call) {
+                  if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.SEND_SMS)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissionForAlias("sms", call, "smsPermsCallback");
+                      return;
+                  }
+                  dispatchSms(call);
+              }
+
+              @PermissionCallback
+              private void smsPermsCallback(PluginCall call) {
+                  boolean granted = ContextCompat.checkSelfPermission(
+                          getContext(), Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED;
+                  if (granted || getPermissionState("sms") == PermissionState.GRANTED) {
+                      dispatchSms(call);
+                  } else {
+                      call.reject("مجوز ارسال پیامک داده نشد.");
+                  }
+              }
+
+              private void dispatchSms(PluginCall call) {
+                  String message = call.getString("message", "");
+                  JSArray phonesArray = call.getArray("phones");
+                  if (message == null || message.trim().isEmpty() || phonesArray == null || phonesArray.length() == 0) {
+                      call.reject("شماره یا متن پیامک معتبر نیست.");
+                      return;
+                  }
+
+                  try {
+                      SmsManager smsManager = SmsManager.getDefault();
+                      ArrayList<String> parts = smsManager.divideMessage(message);
+                      int sentCount = 0;
+
+                      for (int i = 0; i < phonesArray.length(); i++) {
+                          String phone = phonesArray.optString(i, "").trim();
+                          if (phone.isEmpty()) continue;
+
+                          if (parts.size() > 1) {
+                              smsManager.sendMultipartTextMessage(phone, null, parts, null, null);
+                          } else {
+                              smsManager.sendTextMessage(phone, null, message, null, null);
+                          }
+                          sentCount++;
+                      }
+
+                      JSObject ret = new JSObject();
+                      ret.put("sentCount", sentCount);
+                      call.resolve(ret);
+                  } catch (Exception e) {
+                      call.reject("ارسال مستقیم پیامک انجام نشد: " + e.getMessage(), e);
+                  }
+              }
+          }
+          EOF
+
           cat << 'EOF' > "$JAVA_DIR/MainActivity.java"
           package ir.masija.app;
 
@@ -157,6 +275,7 @@ jobs:
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(DeviceContactsPlugin.class);
+                  registerPlugin(DeviceSmsPlugin.class);
                   super.onCreate(savedInstanceState);
               }
           }
@@ -206,6 +325,34 @@ jobs:
       - name: Sync Web Assets to Android
         run: npx cap sync android
 
+      - name: Generate Android Launcher Icons from public/app-icon.png
+        run: |
+          if [ -f "public/app-icon.png" ]; then
+            python3 -c '
+          from PIL import Image
+          import os
+
+          img = Image.open("public/app-icon.png").convert("RGBA")
+          android_res = "android/app/src/main/res"
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, px in densities.items():
+              target_dir = os.path.join(android_res, folder)
+              os.makedirs(target_dir, exist_ok=True)
+              resized = img.resize((px, px), Image.Resampling.LANCZOS)
+              for name in ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"]:
+                  resized.save(os.path.join(target_dir, name))
+          print("Android mipmap icons generated from public/app-icon.png")
+          '
+          else
+            echo "public/app-icon.png not found; skipping Android icon generation."
+          fi
+
       - name: Build Signed Release APK
         run: |
           cd android
@@ -233,3 +380,5 @@ jobs:
           name: masija-android8-apk
           path: android/app/build/outputs/apk/release/masija-android8-release.apk
           retention-days: 30
+
+```
