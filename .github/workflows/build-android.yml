@@ -1,0 +1,117 @@
+name: Build Android APK (Android 8.0+ / API 26)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies and build web assets
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Initialize Capacitor and Android platform
+        run: |
+          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
+          npx cap init "مسیجا" "ir.masija.app" --web-dir=dist
+          npx cap add android
+
+      - name: Configure Android 8.0 (API 26) and Permissions
+        run: |
+          # 1. تنظیم حداقل نسخه اندروید به اندروید 8.0 (API 26) و هدف به API 34
+          VARIABLES_FILE="android/variables.gradle"
+          if [ -f "$VARIABLES_FILE" ]; then
+            sed -i 's/minSdkVersion = [0-9]*/minSdkVersion = 26/g' "$VARIABLES_FILE"
+            sed -i 's/targetSdkVersion = [0-9]*/targetSdkVersion = 34/g' "$VARIABLES_FILE"
+            sed -i 's/compileSdkVersion = [0-9]*/compileSdkVersion = 34/g' "$VARIABLES_FILE"
+          fi
+
+          # 2. تزریق تمام مجوزهای لازم برای ارسال پیامک، مخاطبین، اینترنت و یادآورها
+          MANIFEST_FILE="android/app/src/main/AndroidManifest.xml"
+          PERMISSIONS='
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.SEND_SMS" />
+              <uses-permission android:name="android.permission.READ_SMS" />
+              <uses-permission android:name="android.permission.RECEIVE_SMS" />
+              <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
+              <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+              <uses-feature android:name="android.hardware.telephony" android:required="false" />
+          '
+          python3 -c '
+          import sys
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          perms = """'"$PERMISSIONS"'"""
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              content = f.read()
+          if "android.permission.SEND_SMS" not in content:
+              content = content.replace("<application", perms + "\n    <application", 1)
+          # پشتیبانی از ارتباطات HTTP/HTTPS و عملکرد روان WebView
+          content = content.replace("<application", "<application android:usesCleartextTraffic=\"true\"", 1)
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(content)
+          '
+
+          # 3. ایجاد فایل کلید امضای دیجیتال (Keystore) برای نصب بدون خطا روی اندروید
+          keytool -genkey -v -keystore android/app/release-key.keystore \
+            -alias masija -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass Masija@2026 -keypass Masija@2026 \
+            -dname "CN=Masija, OU=App, O=Masija, L=Tehran, S=Tehran, C=IR"
+
+      - name: Sync Web Assets to Android
+        run: npx cap sync android
+
+      - name: Build Signed Release APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Sign APK with apksigner
+        run: |
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -type d | sort -V | tail -n 1)
+          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          SIGNED_APK="android/app/build/outputs/apk/release/masija-android8-release.apk"
+
+          "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" "aligned.apk"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks android/app/release-key.keystore \
+            --ks-key-alias masija \
+            --ks-pass pass:Masija@2026 \
+            --key-pass pass:Masija@2026 \
+            --out "$SIGNED_APK" \
+            "aligned.apk"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: masija-android8-apk
+          path: android/app/build/outputs/apk/release/masija-android8-release.apk
+          retention-days: 30
